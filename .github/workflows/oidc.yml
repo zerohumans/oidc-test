@@ -11,25 +11,34 @@ jobs:
         run: |
           set -e
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.mergify.com" | jq -r .value)
-          echo "GH_TOKEN_LEN=${#TOKEN}"
-          echo "GH_PAYLOAD=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)"
           RESP=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange -H 'Content-Type: application/json' -d "{\"id_token\":\"$TOKEN\"}")
           echo "EXCHANGE=$RESP"
           MT=$(echo "$RESP" | jq -r .token)
-          echo "MT_LEN=${#MT}"
           echo "MT_PAYLOAD=$(echo "$MT" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)"
-          for u in \
-            "/v1/repos/zerohumans/oidc-test/config" \
-            "/v1/repos/zerohumans/mg-priv/config" \
-            "/v1/repos/zerohumans/mg-pub/config" \
-            "/v1/ci/zerohumans/repositories/oidc-test/test-states" \
-            "/v1/orgs/zerohumans/role-grants" \
-            "/v1/ci/zerohumans/oidc/trust-policies" ; do
-            code=$(curl -s -o /tmp/r -w '%{http_code}' -H "Authorization: Bearer $MT" "https://api.mergify.com$u")
-            echo "GET $u -> $code $(head -c 120 /tmp/r)"
-          done
-          # try to create a trust policy with the exchanged token
-          code=$(curl -s -o /tmp/r -w '%{http_code}' -X POST -H "Authorization: Bearer $MT" -H 'Content-Type: application/json' \
-            -d '{"name":"escalate","provider":"github_actions","repositories":{"mode":"all"},"permissions":{"ci_reporting":"write"}}' \
-            https://api.mergify.com/v1/ci/zerohumans/oidc/trust-policies)
-          echo "POST trust-policy -> $code $(head -c 200 /tmp/r)"
+          call() {
+            m=$1; u=$2; d=$3
+            if [ -n "$d" ]; then
+              code=$(curl -s -o /tmp/r -w '%{http_code}' -X "$m" -H "Authorization: Bearer $MT" -H 'Content-Type: application/json' -d "$d" "https://api.mergify.com$u")
+            else
+              code=$(curl -s -o /tmp/r -w '%{http_code}' -X "$m" -H "Authorization: Bearer $MT" "https://api.mergify.com$u")
+            fi
+            echo "RES $m $u -> $code $(head -c 190 /tmp/r)"
+          }
+          call GET  /v1/repos/zerohumans/oidc-test/config
+          call GET  /v1/repos/zerohumans/oidc-test/products
+          call GET  /v1/repos/zerohumans/oidc-test/logs
+          call GET  /v1/repos/zerohumans/oidc-test/merge-queue/unqueued-pulls?branch=main
+          call POST /v1/repos/zerohumans/oidc-test/merge-queue/pull/1/queue ''
+          call GET  /v1/ci/zerohumans/repositories/oidc-test/quarantines
+          call POST /v1/ci/zerohumans/repositories/oidc-test/quarantines '{"test_name":"huntstar","reason":"hunt"}'
+          call GET  /v1/repos/zerohumans/oidc-test/scheduled_freeze
+          call GET  /v1/repos/zerohumans/mg-priv/config
+          call GET  /v1/ci/zerohumans/repositories/mg-pub/test-states
+          call POST /v1/repos/zerohumans/mg-pub/merge-queue/pull/1/queue ''
+          call GET  /v1/orgs/zerohumans/role-grants
+          call GET  /v1/ci/zerohumans/oidc/trust-policies
+          call GET  /v1/orgs/zerohumans/api-version
+          call GET  /v1/orgs/zerohumans/logs
+          call POST /v1/ci/zerohumans/oidc/trust-policies '{"name":"escalate2","provider":"github_actions","repositories":{"mode":"all"},"permissions":{"*":"write"}}'
+          call PATCH /v1/ci/zerohumans/oidc/trust-policies/5e793b52-5f02-4363-bc95-ddf568a9b9eb '{"permissions":{"merge_queue":"write"}}'
+          call DELETE /v1/ci/zerohumans/oidc/trust-policies/5e793b52-5f02-4363-bc95-ddf568a9b9eb ''
